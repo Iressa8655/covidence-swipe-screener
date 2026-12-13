@@ -75,3 +75,9 @@ mark.cvs-u { text-decoration-thickness: 2px !important; border-radius: 3px; padd
   background: rgba(30,30,40,.92) !important; text-align: center; font-size: 13px; line-height: 1.45; }
 #cvs-rec .cvs-kwline { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.2); }
 mark.cvs-u { background: transparent !important; }
+
+/* Tags under the note box: grey when off, filled when on */
+#cvs-tags { width: min(760px, 92vw); margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+#cvs-tags .cvs-tag { cursor: pointer; font: 13px system-ui; color: #ddd; padding: 3px 10px; border-radius: 12px;
+  outline: 1.5px solid #888; user-select: none; }
+#cvs-tags .cvs-tag.on { background: #f0883e; color: #111; outline-color: #f0883e; font-weight: 600; }

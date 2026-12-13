@@ -1,6 +1,18 @@
 // Background worker: talks to the local Ollama server so the Covidence page never does.
 // Only http://localhost:11434 is contacted; nothing leaves this computer.
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === 'doi') {
+    // Covidence's list does not show the DOI, so look the title up in CrossRef.
+    const norm = t => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    fetch('https://api.crossref.org/works?rows=3&select=DOI,title&query.bibliographic=' + encodeURIComponent(msg.title))
+      .then(r => r.json())
+      .then(j => {
+        const hit = (j.message?.items || []).find(it => norm(it.title?.[0] || '') === norm(msg.title));
+        reply({doi: hit ? hit.DOI : ''});
+      })
+      .catch(() => reply({doi: ''}));
+    return true;
+  }
   if (msg.type !== 'llm') return false;
   fetch('http://localhost:11434/api/chat', {
     method: 'POST',

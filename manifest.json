@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Covidence Swipe Screener",
-  "version": "0.4.0",
+  "version": "0.8.3",
   "description": "Swipe or use arrow keys to screen Covidence studies, highlight PCC keywords, and split abstracts into Intro / Methods / Results / Discussion.",
   "permissions": [
     "storage"
@@ -27,6 +27,7 @@
     "service_worker": "background.js"
   },
   "host_permissions": [
-    "http://localhost:11434/*"
+    "http://localhost:11434/*",
+    "https://api.crossref.org/*"
   ]
 }

@@ -32,7 +32,7 @@ This makes each one quicker to scan.
 - **Abstracts split into Intro, Methods, Results and Discussion**, so you can jump to the part that decides eligibility.
 - **Fast decisions** with a swipe, a key or a touchpad gesture.
 
-你這邊也幫我加一下 AI 的定義到底是什麼，寫在最前面。如果我們之前有討論過的話，也連到那一頁裏面## Install
+## Install
 
 The extension is not on the Chrome Web Store yet, so you load it in developer mode.
 
@@ -57,7 +57,10 @@ The extension is not on the Chrome Web Store yet, so you load it in developer mo
 | Write a note on this paper | N, then Enter | | |
 | Undo last vote | Ctrl + Z | | |
 | Edit protocol | P, or the **Protocol** tab on the right | | |
-| Recommendation on / off | R, or click the box | | |
+| Keyword count on / off | R | | |
+| Local LLM on / off | L | | |
+| Tags 1–9 (synced to Covidence tags) | 1–9 | | |
+| Copy record + DOI | C | | |
 | Close | Esc, or ✕ top right | | |
 
 - **Notes.** Press N and write why you chose Maybe (or anything else). Notes save automatically when you vote or press Enter, and show again if the paper comes back. The CSV lists each paper's Covidence ID, first author and year, title, DOI link, vote and note. Closing the card downloads it for you, the browser warns you if you leave Covidence with unexported notes, and the Protocol page has an export button too. Notes stay in your browser and are not sent to Covidence.
@@ -96,6 +99,10 @@ Nothing is sent outside your computer.
 2. Set the user environment variable `OLLAMA_ORIGINS` to `chrome-extension://*`, then restart Ollama.
 3. Reload the extension, open the protocol (P) and tick **Ask the local LLM**, or press **L** on a card.
 
+**Tags.** Under the note box are your tags, for example *Discuss with team*. Press 1–9 or click one to switch it on or off. Set your own tag names per review in the protocol (P), step 5. Tags go into the exported CSV. If **Also add the tag in Covidence** is ticked, turning a tag on also ticks the same tag in Covidence's own tag panel and applies it; the tag has to exist in Covidence first, with the same name. Turning a tag off removes it from the extension only.
+
+Each card shows a DOI link. Covidence does not show the DOI, so it is looked up by title in CrossRef; if there is no exact match, the link searches PubMed instead.
+
 The words the model used as evidence are outlined in the abstract, in the colour of each question.
 
 **Your own criteria.** In the protocol (P), step 4 holds the three questions the model answers, saved per review. Start each with a label, for example `Q1 MSK:`, `Q2 AI:`, `Q3 TYPE:`; the label shows in the box, so another review can ask different questions. You can also load a `.md` or `.txt` file, or reset to the default.
@@ -103,7 +110,7 @@ The words the model used as evidence are outlined in the abstract, in the colour
 It takes about 10 seconds per record and it can be wrong.
 To lock it off in a review (for example one whose human labels must stay independent), add the review ID to `LLM_BLOCKED` in `content.js`.
 
-**Keys.** ← No · → Yes · ←+→ Maybe · N note · R keyword count · L local LLM · P protocol · Ctrl+Z undo.
+**Keys.** ← No · → Yes · ←+→ Maybe · N note · 1–9 tag the paper · C copy title, authors and DOI link (paste it to Claude) · R keyword count · L local LLM · P protocol · Ctrl+Z undo.
 
 ## The recommended decision
 

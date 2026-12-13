@@ -157,14 +157,14 @@
     const clean = text.trim();
     if (!clean && !notes[id]) return;
     if (clean !== (notes[id]?.note || '')) unexported++;
-    notes[id] = {...info, note: clean, vote: vote || notes[id]?.vote || '',
+    notes[id] = {...info, note: clean, vote: vote || notes[id]?.vote || '', tags: notes[id]?.tags || [],
       date: new Date().toISOString().slice(0, 10)};
     chrome.storage.local.set({[notesKey()]: notes});
   }
   function exportNotes() {
-    const rows = [['Covidence ID', 'First author and year', 'Title', 'DOI', 'Vote', 'Note', 'Date']].concat(
+    const rows = [['Covidence ID', 'First author and year', 'Title', 'DOI', 'Vote', 'Tags', 'Note', 'Date']].concat(
       Object.values(notes).map(n => [n.covidenceId ? '#' + n.covidenceId : '', n.firstAuthorYear || '',
-        n.title, n.doi ? 'https://doi.org/' + n.doi : '', n.vote, n.note, n.date]));
+        n.title, n.doi ? 'https://doi.org/' + n.doi : '', n.vote, (n.tags || []).join('; '), n.note, n.date]));
     const csv = rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join(String.fromCharCode(13, 10));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([String.fromCharCode(0xfeff) + csv], {type: 'text/csv'}));
@@ -320,16 +320,19 @@
   const llmAllowed = () => !LLM_BLOCKED.includes(reviewId());
   const llmCache = {};
   // Editable part: her criteria. P setup can replace it per review (protocol.llmCriteria).
-  const LLM_CRITERIA = `Q1 MSK: is it about a condition within musculoskeletal care (the scope of NDORMS)? This covers orthopaedics (osteoarthritis, joint replacement, shoulder, tendon and soft tissue conditions), trauma and fractures (not critical care), hand, plastic and peripheral nerve, paediatric orthopaedics and gait disorders such as cerebral palsy, rheumatology and autoimmune musculoskeletal disease, osteoporosis, sarcopenia, bone and soft tissue tumours, rehabilitation and sport (including movement rehabilitation after stroke, Parkinson's disease, multiple sclerosis, spinal cord and brain injury, and amputation, and the fitting, control and tuning of prostheses and orthoses), and musculoskeletal radiology. Methods-only work with no musculoskeletal condition is no. Conditions outside musculoskeletal care, such as cardiovascular, lung or bowel disease, are no.
-Q2 AI: does it develop, validate, evaluate or use an AI system, meaning a machine-based system that infers outputs such as predictions or decisions from input? Machine learning, deep learning, reinforcement learning, NLP, large language models and prediction models built with logistic or Cox regression count. Regression used only to report associations (odds or hazard ratios) is no.
-Q3 TYPE: is it a primary quantitative, qualitative or mixed-methods study, an implementation report, or a review, published in a journal? Conference abstracts and papers, dissertations, preprints, books, editorials, letters, comments, errata and protocols without results are no.
+  const LLM_CRITERIA = `Q1 MSK: is it about a condition within musculoskeletal care (the scope of NDORMS)? This covers orthopaedics (osteoarthritis, joint replacement, shoulder, tendon and soft tissue conditions), trauma and fractures (not critical care), hand, plastic, reconstructive and maxillofacial surgery (including the facial muscles and bones, also when the AI is face recognition after facial plastic surgery), and peripheral nerve, paediatric orthopaedics and gait disorders such as cerebral palsy, rheumatology and autoimmune musculoskeletal disease, osteoporosis, sarcopenia, bone and soft tissue tumours, rehabilitation and sport (including movement rehabilitation after stroke, Parkinson's disease, multiple sclerosis, spinal cord and brain injury, and amputation, and the fitting, control and tuning of prostheses and orthoses), and musculoskeletal radiology. Methods-only work with no musculoskeletal condition is no, except methods for prosthesis or orthosis control (for example EMG movement classification for myoelectric control), which are yes even when tested only on healthy people. Conditions outside musculoskeletal care, such as cardiovascular, lung or bowel disease, are no. A study covering several conditions is yes if at least one of them is musculoskeletal (for example emergency radiology across eight conditions including hip fracture).
+Q2 AI: does it develop, validate, evaluate or use an AI system, meaning a machine-based system that infers outputs such as predictions or decisions from input? Machine learning, deep learning, reinforcement learning, NLP, large language models and prediction models built with logistic or Cox regression count. Regression used only to report associations (odds or hazard ratios) is no. For a review, judge the studies it reviews: Q2 is yes if the review is about AI studies, and no only if the reviewed studies are not about AI.
+Q3 TYPE: is it a primary quantitative, qualitative or mixed-methods study, an implementation report, or a review, published in a journal? Conference abstracts and papers, dissertations, preprints, books, editorials, letters, comments, errata and protocols without results are no. If it is a review, name the type in the reason (systematic review, scoping review, meta-analysis, narrative review) and end the reason with [tag: Review].
 Judge each question on its own. A record can be MSK but not AI, or AI but not MSK.
 Example: a deep learning model for eye disease is Q1 no, Q2 yes, Q3 yes. A Cox regression risk-factor cohort after knee replacement is Q1 yes, Q2 no, Q3 yes.`;
   // Fixed part: the answer format the box reads. Not editable.
   const LLM_HEAD = 'You screen titles and abstracts for a scoping review. Answer each of the three questions Q1, Q2 and Q3 in the criteria below about the record.';
   const LLM_FORMAT = `For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in Traditional Chinese (繁體中文, never simplified). RULE: every medical or method term in the reason MUST be followed by its English term in full-width brackets. Example reason: 研究關注慢性阻塞性肺病（COPD）和心衰竭（heart failure），不是肌肉骨骼疾病（musculoskeletal disease）. Example: 使用多變量回歸（multivariable regression）報告關聯（association），沒有建立 AI 系統（AI system）. A reason with no English in brackets is wrong.
-For each question also give "quote": 3 to 12 words copied exactly, letter for letter, from the title or abstract that support your answer, or "" if there is none.
-Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","quote":""},"q3":{"a":"","why":"","quote":""}}`;
+For each question also give "quote": 3 to 12 words copied exactly, letter for letter, from the title or abstract that support your answer. Give a quote for "no" answers too (the words that show why it is no). Use "" only if no words in the record relate to the question.
+If the abstract does not give enough information, answer "unsure". Never answer "no" when unsure.
+If Q3 is "no", give "q3code": E3 conference abstract or paper, E4 dissertation, thesis, preprint, book or chapter, E5 editorial, letter, comment, note or opinion, E6 erratum or retraction, E7 published before 2018 or not in English. Otherwise "".
+"is_review": true if the record is any kind of review (systematic, scoping, narrative, umbrella, meta-analysis), else false.
+Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","quote":""},"q3":{"a":"","why":"","quote":""},"q3code":"","is_review":false}`;
 
   const llmCriteria = () => (protocol?.llmCriteria || '').trim() || LLM_CRITERIA;
   // Names come from the criteria lines "Q1 <name>:", so any review can use its own three questions.
@@ -367,9 +370,13 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
           finish();
           function finish() {
           const qs = ['q1', 'q2', 'q3'].map(k => ({k, a: norm(String(j[k]?.a || '')), why: j[k]?.why || '', quote: String(j[k]?.quote || '').trim()}));
-          // Any "no" means exclude; all "yes" means include; otherwise maybe.
-          const d = qs.some(q => q.a === 'no') ? 'Exclude' : qs.every(q => q.a === 'yes') ? 'Include' : 'Maybe';
-          llmCache[key] = {d, qs};
+          // Same rule as the Codex prompt v3: any "no" excludes (first E code that applies); unsure counts as include.
+          const d = qs.some(q => q.a === 'no') ? 'Exclude' : 'Include';
+          const code = qs[0].a === 'no' ? 'E1' : qs[1].a === 'no' ? 'E2'
+            : qs[2].a === 'no' ? (/^E[3-7]$/.test(String(j.q3code || '').trim()) ? String(j.q3code).trim() : 'E3–E7') : '';
+          const unsure = qs.some(q => q.a === 'unsure');
+          const review = j.is_review === true || String(j.is_review).toLowerCase() === 'true';
+          llmCache[key] = {d, qs, code, unsure, review};
           res(llmCache[key]);
           }
         } catch (e) { res({error: 'could not read the model answer'}); }
@@ -380,14 +387,14 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
   const LLM_COLOURS = {q1: '#58a6ff', q2: '#d2a8ff', q3: '#7ee787'};
 
   // Wrap the model's quoted words inside the card so the evidence is visible in the text.
-  function markEvidence(quote, colour, label) {
-    if (!quote || quote.length < 4) return;
+  function markEvidence(quote, colour, label, why = '', no = false) {
     const tryFind = q => {
       const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
       const needle = q.toLowerCase();
       let node;
       while ((node = walker.nextNode())) {
-        if (node.parentElement.closest('.cvs-llm-mark, .cvs-criteria')) continue;
+        if (node.parentElement.closest('.cvs-criteria')) continue;
+        if ([...document.querySelectorAll('.cvs-llm-mark')].some(m => m.dataset.k === label && m.contains(node))) continue;
         const i = node.data.toLowerCase().indexOf(needle);
         if (i < 0) continue;
         const range = document.createRange();
@@ -395,19 +402,27 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         range.setEnd(node, i + q.length);
         const mark = document.createElement('mark');
         mark.className = 'cvs-llm-mark';
+        mark.dataset.k = label;
         mark.title = 'Local LLM evidence: ' + label;
-        mark.style.cssText = `background:${colour}55;outline:2px solid ${colour};border-radius:3px`;
+        mark.style.cssText = `background:${colour}55;outline:2px solid ${colour};border-radius:3px`
+          + (no ? `;text-decoration:line-through;text-decoration-color:${colour};text-decoration-thickness:2px` : '');
+        if (no) mark.title += ' (why it is NO)';
         range.surroundContents(mark);
         return true;
       }
       return false;
     };
     // Keyword highlights can split the text, so fall back to shorter pieces of the quote.
-    if (tryFind(quote)) return;
-    const words = quote.split(/\s+/);
-    for (let n = words.length - 1; n >= 3; n--) {
-      for (let s = 0; s + n <= words.length; s++) if (tryFind(words.slice(s, s + n).join(' '))) return;
+    if (quote && quote.length >= 4) {
+      if (tryFind(quote)) return;
+      const words = quote.split(/\s+/);
+      for (let n = words.length - 1; n >= 2; n--) {
+        for (let s = 0; s + n <= words.length; s++) if (tryFind(words.slice(s, s + n).join(' '))) return;
+      }
     }
+    // No usable quote: box the English terms the reason names in brackets, e.g. （Medical Imaging Techniques）.
+    const terms = [...String(why).matchAll(/[（(]([A-Za-z][^）)]{3,60})[）)]/g)].map(m => m[1].trim());
+    for (const t of terms) if (tryFind(t)) return;
   }
 
   function showLLM(title, abstract) {
@@ -424,9 +439,11 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
       const icon = a => (a === 'yes' ? '✅' : a === 'no' ? '❌' : '🟡');
       const colour = {Include: '#3fb950', Exclude: '#e5534b', Maybe: '#d4a72c'}[r.d];
       const name = llmNames();
-      r.qs.forEach(q => markEvidence(q.quote, LLM_COLOURS[q.k], name[q.k]));
+      r.qs.forEach(q => markEvidence(q.quote, LLM_COLOURS[q.k], name[q.k], q.why, q.a === 'no'));
       box.innerHTML = `<div class="cvs-small">Local LLM (qwen2.5:14b) 推薦判斷</div>
-        <div style="font-size:22px;font-weight:700;color:${colour}">${r.d}</div>
+        <div style="font-size:22px;font-weight:700;color:${colour}">${r.d}${r.code ? ' · ' + esc(r.code) : ''}</div>
+        ${r.unsure && r.d === 'Include' ? '<div class="cvs-small">有 unsure，照規則先收</div>' : ''}
+        ${r.review ? '<div class="cvs-small"><b style="background:#f0883e55;outline:2px solid #f0883e;border-radius:3px;padding:0 4px">🏷️ Review</b></div>' : ''}
         ${r.qs.map(q => `<div class="cvs-small" style="text-align:left;margin-top:6px">${icon(q.a)} <b style="background:${LLM_COLOURS[q.k]}55;outline:2px solid ${LLM_COLOURS[q.k]};border-radius:3px;padding:0 4px">${esc(name[q.k])}</b>：${esc(q.why)}</div>`).join('')}
         <div class="cvs-small" style="margin-top:6px">can be wrong · L 關掉</div>`;
     });
@@ -446,7 +463,7 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
     }
     box.className = llmOn ? 'cvs-with-llm' : '';
     const top = llmOn ? '<div id="cvs-llm-part"></div>' : '';
-    if (!kwOn) { box.innerHTML = top; return; }
+    if (!kwOn || llmOn) { box.innerHTML = top; return; }  // LLM on: keyword count hidden (R still works when the LLM is off)
     const r = recommend(title, abstract);
     const colour = {Yes: '#3fb950', No: '#e5534b', Maybe: '#d4a72c'}[r.d];
     const how = `<div class="cvs-how">
@@ -461,6 +478,109 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
       : `<div class="cvs-small">Keyword count</div>
       <div style="font-size:26px;font-weight:700;color:${colour}">${r.d}</div>
       <div class="cvs-small">${esc(r.why)}</div>${how}`;
+  }
+
+  // ---------- tags (keys 1-9), names set per review in P ----------
+  const DEFAULT_TAGS = 'Discuss with team, Unsure MSK, Unsure AI, Key paper';
+  const tagList = () => (protocol?.tags ?? DEFAULT_TAGS).split(',').map(t => t.trim()).filter(Boolean).slice(0, 9);
+  function renderTags() {
+    const wrap = overlay.querySelector('#cvs-tags');
+    const nb = overlay.querySelector('#cvs-notebox');
+    if (!wrap || !nb.dataset.info) return;
+    const info = JSON.parse(nb.dataset.info);
+    const on = notes[noteId(info.title)]?.tags || [];
+    wrap.innerHTML = tagList().map((t, i) =>
+      `<span class="cvs-tag${on.includes(t) ? ' on' : ''}" data-i="${i}">${i + 1} ${esc(t)}</span>`).join('');
+    wrap.querySelectorAll('.cvs-tag').forEach(el => { el.onclick = () => toggleTag(Number(el.dataset.i)); });
+  }
+  function toggleTag(i) {
+    const tag = tagList()[i];
+    const nb = overlay.querySelector('#cvs-notebox');
+    if (!tag || !nb.dataset.info) return;
+    const info = JSON.parse(nb.dataset.info);
+    const id = noteId(info.title);
+    const old = notes[id] || {...info, note: '', vote: ''};
+    const tags = (old.tags || []).includes(tag) ? old.tags.filter(t => t !== tag) : [...(old.tags || []), tag];
+    notes[id] = {...old, ...info, note: old.note || nb.value.trim(), tags, date: new Date().toISOString().slice(0, 10)};
+    unexported++;
+    chrome.storage.local.set({[notesKey()]: notes});
+    toast((tags.includes(tag) ? '🏷️ ' : 'Removed ') + tag);
+    renderTags();
+    if (tags.includes(tag) && protocol.covidenceTags !== false) addCovidenceTag(tag);
+  }
+
+  // Also put the tag on the study in Covidence: its "Add tag" button opens a sidebar
+  // with the review's tags as checkboxes and an "Apply tags" button.
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(fn, ms = 3000) {
+    for (let t = 0; t < ms; t += 100) { const v = fn(); if (v) return v; await sleep(100); }
+    return null;
+  }
+  // Read the review's own tag names: open one study's "Add tag" panel, read the boxes, close it.
+  async function readCovidenceTags() {
+    const btn = [...document.querySelectorAll('button')].find(b => /^add tags?$/i.test(btnText(b)));
+    if (!btn) return [];
+    btn.click();
+    const sb = await waitFor(() => document.getElementById('study-list-tags-sidebar'));
+    if (!sb) return [];
+    await sleep(400);
+    const names = [...sb.querySelectorAll('input[type=checkbox]')]
+      .map(c => (c.closest('label') || c.parentElement).innerText.trim()).filter(Boolean);
+    document.querySelector('[data-pendo-key="close-tags-sidebar"]')?.click();
+    return names;
+  }
+
+  async function addCovidenceTag(tag) {
+    if (!current) return;
+    const btn = [...current.box.querySelectorAll('button')].find(b => /^add tags?$/i.test(btnText(b)));
+    if (!btn) return toast('Covidence "Add tag" button not found, tag kept in the extension only');
+    btn.click();
+    const sb = await waitFor(() => document.getElementById('study-list-tags-sidebar'));
+    if (!sb) return toast('Covidence tag panel did not open');
+    const norm = t => t.trim().toLowerCase();
+    const box = await waitFor(() => [...sb.querySelectorAll('input[type=checkbox]')]
+      .find(c => norm((c.closest('label') || c.parentElement).innerText) === norm(tag)), 1500);
+    const closeSb = () => document.querySelector('[data-pendo-key="close-tags-sidebar"]')?.click();
+    if (!box) {
+      closeSb();
+      return toast(`Make the tag "${tag}" in Covidence once first (Add tag → type it → Apply), then it syncs`);
+    }
+    if (!box.checked) box.click();
+    const apply = [...sb.querySelectorAll('button')].find(b => /^apply tags?$/i.test(btnText(b)));
+    if (!apply) { closeSb(); return toast('Covidence "Apply tags" not found'); }
+    apply.click();
+    toast(`🏷️ ${tag} added in Covidence too`);
+  }
+
+  // ---------- DOI link and copy-for-Claude ----------
+  const doiCache = {};
+  function findDoi(title) {
+    const fromPage = paperInfo(current.box, title).doi;
+    if (fromPage) return Promise.resolve(fromPage);
+    if (title in doiCache) return Promise.resolve(doiCache[title]);
+    return new Promise(res => chrome.runtime.sendMessage({type: 'doi', title}, r => {
+      doiCache[title] = (r && r.doi) || '';
+      res(doiCache[title]);
+    }));
+  }
+  function showDoi(title, meta) {
+    const el = card.querySelector('#cvs-doi');
+    if (!el) return;
+    findDoi(title).then(doi => {
+      if (!card.contains(el)) return;
+      el.innerHTML = doi
+        ? `<a href="https://doi.org/${esc(doi)}" target="_blank">doi.org/${esc(doi)}</a>`
+        : `<a href="https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(title)}" target="_blank">DOI not found, search PubMed</a>`;
+    });
+  }
+  // C: copy title, authors, journal and DOI link, ready to paste to Claude.
+  function copyForClaude() {
+    if (!current) return;
+    const {title, meta} = parseStudy(current.box);
+    findDoi(title).then(doi => {
+      const text = [meta.join(' · '), title, doi ? 'https://doi.org/' + doi : 'DOI not found'].join('\n');
+      navigator.clipboard.writeText(text).then(() => toast('Copied: title, authors, DOI'), () => toast('Copy failed'));
+    });
   }
 
   // ---------- protocol setup form ----------
@@ -507,8 +627,19 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         <input type="file" id="cvs-llm-file" accept=".md,.txt">
         <textarea id="cvs-llm-criteria" rows="10">${esc((p.llmCriteria || '').trim() || LLM_CRITERIA)}</textarea>
         <p><button id="cvs-llm-reset" style="background:#888">Reset to the pilot protocol default</button></p>
+        <label>5. Tags (comma separated, up to 9; keys 1–9 or click to tag a paper)</label>
+        <textarea id="cvs-tags-list" rows="2">${esc(p.tags ?? DEFAULT_TAGS)}</textarea>
+        <button type="button" id="cvs-tags-load">Load my tags from Covidence</button>
+        <label><input type="checkbox" id="cvs-cov-tags" ${p.covidenceTags !== false ? 'checked' : ''}>
+          Also add the tag in Covidence (the tag must already exist there with the same name)</label>
         <p><button id="cvs-save" style="background:#3fb950">Save and start screening</button></p>`;
       review.querySelector('#cvs-save').onclick = save;
+      review.querySelector('#cvs-tags-load').onclick = async () => {
+        const names = await readCovidenceTags();
+        if (!names.length) return toast('No tags found. Open a review page with studies first.');
+        review.querySelector('#cvs-tags-list').value = names.slice(0, 9).join(', ');
+        toast(`Loaded ${names.length} tag(s) from Covidence. Press Save.`);
+      };
       review.querySelector('#cvs-llm-reset').onclick = () => { review.querySelector('#cvs-llm-criteria').value = LLM_CRITERIA; };
       review.querySelector('#cvs-llm-file').onchange = async e => {
         const f = e.target.files[0];
@@ -556,7 +687,9 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         recommend: card.querySelector('#cvs-recommend').checked,
         llm: llmAllowed() && !!card.querySelector('#cvs-llm-on')?.checked,
         llmCriteria: card.querySelector('#cvs-llm-criteria').value.trim() === LLM_CRITERIA.trim()
-          ? '' : card.querySelector('#cvs-llm-criteria').value
+          ? '' : card.querySelector('#cvs-llm-criteria').value,
+        tags: card.querySelector('#cvs-tags-list').value,
+        covidenceTags: card.querySelector('#cvs-cov-tags').checked
       };
       Object.keys(llmCache).forEach(k => delete llmCache[k]);  // new criteria, ask again
       chrome.storage.local.set({[storageKey()]: protocol}, render);
@@ -581,7 +714,7 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         ? ' <small>LLM：</small>' + Object.entries(llmNames())
           .map(([k, n]) => `<span style="background:${LLM_COLOURS[k]}55;color:#eee;outline:2px solid ${LLM_COLOURS[k]}">${esc(n)}</span>`).join('')
         : '')
-      + ' <small>← No · → Yes · ←+→ Maybe · N note · R keyword · L LLM · P protocol · Ctrl+Z undo</small>';
+      + ' <small>← No · → Yes · ←+→ Maybe · N note · 1–9 tags · C copy + DOI · R keyword · L LLM · P protocol · Ctrl+Z undo</small>';
   }
 
   function toast(msg) {
@@ -640,10 +773,11 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
     const {title, abstract, meta} = parseStudy(current.box);
     const parts = structureAbstract(abstract);
     showRecommendation(title, abstract);
+    setTimeout(() => showDoi(title, meta), 0);
     showLLM(title, abstract);
     card.innerHTML = `
       ${criteriaBox()}
-      <div class="cvs-meta">${studies.length} left on this page · ${esc(meta.join(' · '))}</div>
+      <div class="cvs-meta">${studies.length} left on this page · ${esc(meta.join(' · '))} · <span id="cvs-doi">DOI…</span></div>
       <h2>${highlight(title)}</h2>
       ${parts.map(p => `${p.heading ? `<h3>${esc(p.heading)}</h3>` : ''}<p>${highlight(p.text.trim())}</p>`).join('')}
       ${parts.guessed ? '<div class="cvs-note">Headings are guessed from wording, check before relying on them.</div>' : ''}`;
@@ -652,6 +786,7 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
     noteBox.value = prev?.note || '';
     noteBox.placeholder = prev?.vote ? `Last time: ${prev.vote.toUpperCase()} (${prev.date})` : 'Note: why? (N to type, Enter to finish)';
     noteBox.dataset.info = JSON.stringify(paperInfo(current.box, title));
+    renderTags();
     card.scrollTop = 0;
   }
 
@@ -708,6 +843,7 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
     overlay.innerHTML = `
       <div id="cvs-card"></div>
       <textarea id="cvs-notebox" rows="1"></textarea>
+      <div id="cvs-tags"></div>
       <div id="cvs-bar">
         <button data-v="no" style="background:#e5534b">← No</button>
         <button data-v="maybe" style="background:#d4a72c">←+→ Maybe</button>
@@ -812,6 +948,8 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'p' || e.key === 'P') return showSetup();
+    if ((e.key === 'c' || e.key === 'C') && !e.ctrlKey && !e.metaKey) return copyForClaude();
+    if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) return toggleTag(Number(e.key) - 1);
     if (e.key === 'n' || e.key === 'N') {
       e.preventDefault();
       return overlay.querySelector('#cvs-notebox').focus();
