@@ -34,6 +34,8 @@ This makes each one quicker to scan.
 
 ## Install
 
+A one-page guide for colleagues, including the optional local AI helper, is in [INSTALL.md](INSTALL.md).
+
 The extension is not on the Chrome Web Store yet, so you load it in developer mode.
 
 1. Click **Code → Download ZIP** on this page and unzip it, or `git clone` the repository.
