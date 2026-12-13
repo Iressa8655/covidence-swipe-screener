@@ -19,6 +19,7 @@ The extension is not on the Chrome Web Store yet, which is why it is loaded in d
 1. Press **P** to open the protocol settings.
 2. Add your own framework words (for example Population, Concept, Context), so they are highlighted.
 3. In step 4, paste **your own** eligibility criteria if you use the local AI helper. Otherwise it will use our musculoskeletal criteria.
+   Under it, choose the **Reason language**: English, or Traditional Chinese with English terms (the default).
 4. In step 5, click **Load my tags from Covidence**, so the tag buttons match your review's tags, then press **Save**.
 
 ## 3. Keys

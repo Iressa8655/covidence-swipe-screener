@@ -327,7 +327,13 @@ Judge each question on its own. A record can be MSK but not AI, or AI but not MS
 Example: a deep learning model for eye disease is Q1 no, Q2 yes, Q3 yes. A Cox regression risk-factor cohort after knee replacement is Q1 yes, Q2 no, Q3 yes.`;
   // Fixed part: the answer format the box reads. Not editable.
   const LLM_HEAD = 'You screen titles and abstracts for a scoping review. Answer each of the three questions Q1, Q2 and Q3 in the criteria below about the record.';
-  const LLM_FORMAT = `For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in Traditional Chinese (繁體中文, never simplified). RULE: every medical or method term in the reason MUST be followed by its English term in full-width brackets. Example reason: 研究關注慢性阻塞性肺病（COPD）和心衰竭（heart failure），不是肌肉骨骼疾病（musculoskeletal disease）. Example: 使用多變量回歸（multivariable regression）報告關聯（association），沒有建立 AI 系統（AI system）. A reason with no English in brackets is wrong.
+  // Reason language is set per review in P step 4: 'zh' = Traditional Chinese with English terms, 'en' = English.
+  const LLM_LANG = {
+    zh: 'For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in Traditional Chinese (繁體中文, never simplified). RULE: every medical or method term in the reason MUST be followed by its English term in full-width brackets. Example reason: 研究關注慢性阻塞性肺病（COPD）和心衰竭（heart failure），不是肌肉骨骼疾病（musculoskeletal disease）. Example: 使用多變量回歸（multivariable regression）報告關聯（association），沒有建立 AI 系統（AI system）. A reason with no English in brackets is wrong.',
+    en: 'For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in plain English.',
+  };
+  const llmLang = () => (protocol?.llmLang === 'en' ? 'en' : 'zh');
+  const LLM_FORMAT_REST = `
 For each question also give "quote": 3 to 12 words copied exactly, letter for letter, from the title or abstract that support your answer. Give a quote for "no" answers too (the words that show why it is no). Use "" only if no words in the record relate to the question.
 If the abstract does not give enough information, answer "unsure". Never answer "no" when unsure.
 If Q3 is "no", give "q3code": E3 conference abstract or paper, E4 dissertation, thesis, preprint, book or chapter, E5 editorial, letter, comment, note or opinion, E6 erratum or retraction, E7 published before 2018 or not in English. Otherwise "".
@@ -349,17 +355,17 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
   const bilingual = why => /[（(][^）)]*[A-Za-z][^）)]*[）)]/.test(why);
 
   function askLLM(title, abstract) {
-    const key = title.slice(0, 200);
+    const key = llmLang() + ':' + title.slice(0, 200);
     if (llmCache[key]) return Promise.resolve(llmCache[key]);
     return new Promise(res => {
-      chrome.runtime.sendMessage({type: 'llm', system: [LLM_HEAD, llmCriteria(), LLM_FORMAT].join('\n'),
+      chrome.runtime.sendMessage({type: 'llm', system: [LLM_HEAD, llmCriteria(), LLM_LANG[llmLang()] + LLM_FORMAT_REST].join('\n'),
         user: `Title: ${title}\n\nAbstract: ${abstract || '(no abstract)'}`}, r => {
         if (!r || !r.ok) return res({error: r ? r.error : 'no reply'});
         try {
           let j = JSON.parse(r.text);
           const norm = a => (/^(yes|是)/i.test(a) ? 'yes' : /^(no|否|不)/i.test(a) ? 'no' : 'unsure');
           const fix = j0 => ['q1', 'q2', 'q3'].some(k => j0[k]?.why && !bilingual(j0[k].why));
-          if (!r.retried && fix(j)) {
+          if (!r.retried && llmLang() === 'zh' && fix(j)) {
             // One more try: ask the model to rewrite only the reasons.
             return chrome.runtime.sendMessage({type: 'llm', system: 'Rewrite each "why" in this JSON. Keep the Traditional Chinese, and after every medical or method term add its English term in full-width brackets, e.g. 慢性阻塞性肺病（COPD）、多變量回歸（multivariable regression）. Do not change "a" or "quote". Reply only with the JSON.',
               user: JSON.stringify(j)}, r2 => {
@@ -627,6 +633,11 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         <input type="file" id="cvs-llm-file" accept=".md,.txt">
         <textarea id="cvs-llm-criteria" rows="10">${esc((p.llmCriteria || '').trim() || LLM_CRITERIA)}</textarea>
         <p><button id="cvs-llm-reset" style="background:#888">Reset to the pilot protocol default</button></p>
+        <label>Reason language
+          <select id="cvs-llm-lang">
+            <option value="zh" ${p.llmLang !== 'en' ? 'selected' : ''}>繁體中文 + English terms</option>
+            <option value="en" ${p.llmLang === 'en' ? 'selected' : ''}>English</option>
+          </select></label>
         <label>5. Tags (comma separated, up to 9; keys 1–9 or click to tag a paper)</label>
         <textarea id="cvs-tags-list" rows="2">${esc(p.tags ?? DEFAULT_TAGS)}</textarea>
         <button type="button" id="cvs-tags-load">Load my tags from Covidence</button>
@@ -688,6 +699,7 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         llm: llmAllowed() && !!card.querySelector('#cvs-llm-on')?.checked,
         llmCriteria: card.querySelector('#cvs-llm-criteria').value.trim() === LLM_CRITERIA.trim()
           ? '' : card.querySelector('#cvs-llm-criteria').value,
+        llmLang: card.querySelector('#cvs-llm-lang').value,
         tags: card.querySelector('#cvs-tags-list').value,
         covidenceTags: card.querySelector('#cvs-cov-tags').checked
       };
