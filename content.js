@@ -320,14 +320,14 @@
   const llmAllowed = () => !LLM_BLOCKED.includes(reviewId());
   const llmCache = {};
   // Editable part: her criteria. P setup can replace it per review (protocol.llmCriteria).
-  const LLM_CRITERIA = `Q1 MSK: is it about a condition within musculoskeletal care? This covers orthopaedics, trauma and fractures, hand and peripheral nerve, paediatric orthopaedics and gait disorders such as cerebral palsy, rheumatology and autoimmune musculoskeletal disease, osteoporosis, sarcopenia, bone and soft tissue tumours, rehabilitation and sport (including movement rehabilitation after stroke, Parkinson's disease, spinal cord injury and amputation, and prostheses and orthoses), and musculoskeletal radiology. Methods-only work with no musculoskeletal condition is no.
+  const LLM_CRITERIA = `Q1 MSK: is it about a condition within musculoskeletal care (the scope of NDORMS)? This covers orthopaedics (osteoarthritis, joint replacement, shoulder, tendon and soft tissue conditions), trauma and fractures (not critical care), hand, plastic and peripheral nerve, paediatric orthopaedics and gait disorders such as cerebral palsy, rheumatology and autoimmune musculoskeletal disease, osteoporosis, sarcopenia, bone and soft tissue tumours, rehabilitation and sport (including movement rehabilitation after stroke, Parkinson's disease, multiple sclerosis, spinal cord and brain injury, and amputation, and the fitting, control and tuning of prostheses and orthoses), and musculoskeletal radiology. Methods-only work with no musculoskeletal condition is no. Conditions outside musculoskeletal care, such as cardiovascular, lung or bowel disease, are no.
 Q2 AI: does it develop, validate, evaluate or use an AI system, meaning a machine-based system that infers outputs such as predictions or decisions from input? Machine learning, deep learning, reinforcement learning, NLP, large language models and prediction models built with logistic or Cox regression count. Regression used only to report associations (odds or hazard ratios) is no.
-Q3 TYPE: is it a primary quantitative, qualitative or mixed-methods study, an implementation report, or a review? Conference abstracts, dissertations, editorials, letters and protocols without results are no.
+Q3 TYPE: is it a primary quantitative, qualitative or mixed-methods study, an implementation report, or a review, published in a journal? Conference abstracts and papers, dissertations, preprints, books, editorials, letters, comments, errata and protocols without results are no.
 Judge each question on its own. A record can be MSK but not AI, or AI but not MSK.
 Example: a deep learning model for eye disease is Q1 no, Q2 yes, Q3 yes. A Cox regression risk-factor cohort after knee replacement is Q1 yes, Q2 no, Q3 yes.`;
   // Fixed part: the answer format the box reads. Not editable.
   const LLM_HEAD = 'You screen titles and abstracts for a scoping review. Answer each of the three questions Q1, Q2 and Q3 in the criteria below about the record.';
-  const LLM_FORMAT = `For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in Traditional Chinese (繁體中文, never simplified). After every key term write the English term in brackets, for example 慢性疼痛（chronic pain）、貝葉斯網絡（Bayesian network）.
+  const LLM_FORMAT = `For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in Traditional Chinese (繁體中文, never simplified). RULE: every medical or method term in the reason MUST be followed by its English term in full-width brackets. Example reason: 研究關注慢性阻塞性肺病（COPD）和心衰竭（heart failure），不是肌肉骨骼疾病（musculoskeletal disease）. Example: 使用多變量回歸（multivariable regression）報告關聯（association），沒有建立 AI 系統（AI system）. A reason with no English in brackets is wrong.
 For each question also give "quote": 3 to 12 words copied exactly, letter for letter, from the title or abstract that support your answer, or "" if there is none.
 Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","quote":""},"q3":{"a":"","why":"","quote":""}}`;
 
@@ -343,6 +343,8 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
     return n;
   }
 
+  const bilingual = why => /[（(][^）)]*[A-Za-z][^）)]*[）)]/.test(why);
+
   function askLLM(title, abstract) {
     const key = title.slice(0, 200);
     if (llmCache[key]) return Promise.resolve(llmCache[key]);
@@ -351,13 +353,25 @@ Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","
         user: `Title: ${title}\n\nAbstract: ${abstract || '(no abstract)'}`}, r => {
         if (!r || !r.ok) return res({error: r ? r.error : 'no reply'});
         try {
-          const j = JSON.parse(r.text);
+          let j = JSON.parse(r.text);
           const norm = a => (/^(yes|是)/i.test(a) ? 'yes' : /^(no|否|不)/i.test(a) ? 'no' : 'unsure');
+          const fix = j0 => ['q1', 'q2', 'q3'].some(k => j0[k]?.why && !bilingual(j0[k].why));
+          if (!r.retried && fix(j)) {
+            // One more try: ask the model to rewrite only the reasons.
+            return chrome.runtime.sendMessage({type: 'llm', system: 'Rewrite each "why" in this JSON. Keep the Traditional Chinese, and after every medical or method term add its English term in full-width brackets, e.g. 慢性阻塞性肺病（COPD）、多變量回歸（multivariable regression）. Do not change "a" or "quote". Reply only with the JSON.',
+              user: JSON.stringify(j)}, r2 => {
+              try { if (r2 && r2.ok) j = Object.assign(j, JSON.parse(r2.text)); } catch (e) {}
+              finish();
+            });
+          }
+          finish();
+          function finish() {
           const qs = ['q1', 'q2', 'q3'].map(k => ({k, a: norm(String(j[k]?.a || '')), why: j[k]?.why || '', quote: String(j[k]?.quote || '').trim()}));
           // Any "no" means exclude; all "yes" means include; otherwise maybe.
           const d = qs.some(q => q.a === 'no') ? 'Exclude' : qs.every(q => q.a === 'yes') ? 'Include' : 'Maybe';
           llmCache[key] = {d, qs};
           res(llmCache[key]);
+          }
         } catch (e) { res({error: 'could not read the model answer'}); }
       });
     });
