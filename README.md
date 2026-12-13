@@ -32,7 +32,7 @@ This makes each one quicker to scan.
 - **Abstracts split into Intro, Methods, Results and Discussion**, so you can jump to the part that decides eligibility.
 - **Fast decisions** with a swipe, a key or a touchpad gesture.
 
-## Install
+你這邊也幫我加一下 AI 的定義到底是什麼，寫在最前面。如果我們之前有討論過的話，也連到那一頁裏面## Install
 
 The extension is not on the Chrome Web Store yet, so you load it in developer mode.
 
@@ -85,6 +85,25 @@ Each Covidence review keeps its own protocol, stored only in your browser.
 | Yellow, blue, green, purple, orange | framework fields, in order |
 | Pink | search string and inclusion keywords |
 | Red | exclusion words |
+
+## Local LLM recommendation (optional)
+
+The recommendation box can also ask an open-source model running **on your own computer** (Ollama, `qwen2.5:14b`) three questions about each record. Its verdict sits on top; the keyword count shrinks to one line underneath.
+It shows ✅ / 🟡 / ❌ with a one-line reason for each, and an overall verdict. Any ❌ gives **Exclude**, all ✅ gives **Include**, otherwise **Maybe**.
+Nothing is sent outside your computer.
+
+1. Install [Ollama](https://ollama.com/download) and run `ollama pull qwen2.5:14b` (about 9 GB; needs roughly 16 GB RAM).
+2. Set the user environment variable `OLLAMA_ORIGINS` to `chrome-extension://*`, then restart Ollama.
+3. Reload the extension, open the protocol (P) and tick **Ask the local LLM**, or press **L** on a card.
+
+The words the model used as evidence are outlined in the abstract, in the colour of each question.
+
+**Your own criteria.** In the protocol (P), step 4 holds the three questions the model answers, saved per review. Start each with a label, for example `Q1 MSK:`, `Q2 AI:`, `Q3 TYPE:`; the label shows in the box, so another review can ask different questions. You can also load a `.md` or `.txt` file, or reset to the default.
+
+It takes about 10 seconds per record and it can be wrong.
+To lock it off in a review (for example one whose human labels must stay independent), add the review ID to `LLM_BLOCKED` in `content.js`.
+
+**Keys.** ← No · → Yes · ←+→ Maybe · N note · R keyword count · L local LLM · P protocol · Ctrl+Z undo.
 
 ## The recommended decision
 

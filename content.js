@@ -284,7 +284,7 @@
       if (!re) return;
       html = html.split(/(<[^>]+>)/).map(chunk =>
         chunk.startsWith('<') ? chunk
-          : chunk.replace(re, `<mark class="cvs-u" style="background:${g.colour}40;text-decoration-color:${g.colour}" title="${esc(g.label)}">$1</mark>`)
+          : chunk.replace(re, `<mark class="cvs-u" style="background:transparent;outline:2px solid ${g.colour};text-decoration:none" title="${esc(g.label)}">$1</mark>`)
       ).join('');
     });
     return html;
@@ -312,28 +312,141 @@
     return {d: 'No', why, detail};
   }
 
+
+  // ---------- local LLM recommendation (Ollama) ----------
+  // Reviews whose human labels are the reference standard for testing Codex.
+  // An LLM hint would bias those labels, so it can never be switched on there.
+  const LLM_BLOCKED = [];  // add review IDs here to lock the LLM off
+  const llmAllowed = () => !LLM_BLOCKED.includes(reviewId());
+  const llmCache = {};
+  // Editable part: her criteria. P setup can replace it per review (protocol.llmCriteria).
+  const LLM_CRITERIA = `Q1 MSK: is it about a condition within musculoskeletal care? This covers orthopaedics, trauma and fractures, hand and peripheral nerve, paediatric orthopaedics and gait disorders such as cerebral palsy, rheumatology and autoimmune musculoskeletal disease, osteoporosis, sarcopenia, bone and soft tissue tumours, rehabilitation and sport (including movement rehabilitation after stroke, Parkinson's disease, spinal cord injury and amputation, and prostheses and orthoses), and musculoskeletal radiology. Methods-only work with no musculoskeletal condition is no.
+Q2 AI: does it develop, validate, evaluate or use an AI system, meaning a machine-based system that infers outputs such as predictions or decisions from input? Machine learning, deep learning, reinforcement learning, NLP, large language models and prediction models built with logistic or Cox regression count. Regression used only to report associations (odds or hazard ratios) is no.
+Q3 TYPE: is it a primary quantitative, qualitative or mixed-methods study, an implementation report, or a review? Conference abstracts, dissertations, editorials, letters and protocols without results are no.
+Judge each question on its own. A record can be MSK but not AI, or AI but not MSK.
+Example: a deep learning model for eye disease is Q1 no, Q2 yes, Q3 yes. A Cox regression risk-factor cohort after knee replacement is Q1 yes, Q2 no, Q3 yes.`;
+  // Fixed part: the answer format the box reads. Not editable.
+  const LLM_HEAD = 'You screen titles and abstracts for a scoping review. Answer each of the three questions Q1, Q2 and Q3 in the criteria below about the record.';
+  const LLM_FORMAT = `For each question answer "yes", "no" or "unsure" with one short reason (under 25 words) in Traditional Chinese (繁體中文, never simplified). After every key term write the English term in brackets, for example 慢性疼痛（chronic pain）、貝葉斯網絡（Bayesian network）.
+For each question also give "quote": 3 to 12 words copied exactly, letter for letter, from the title or abstract that support your answer, or "" if there is none.
+Reply only with JSON: {"q1":{"a":"","why":"","quote":""},"q2":{"a":"","why":"","quote":""},"q3":{"a":"","why":"","quote":""}}`;
+
+  const llmCriteria = () => (protocol?.llmCriteria || '').trim() || LLM_CRITERIA;
+  // Names come from the criteria lines "Q1 <name>:", so any review can use its own three questions.
+  function llmNames() {
+    const n = {q1: 'Q1', q2: 'Q2', q3: 'Q3'};
+    llmCriteria().split('\n').forEach(l => {
+      const m = l.match(/^\s*Q([123])[\s.:)]+([^:：]{1,25})[:：]/);
+      if (m) n['q' + m[1]] = m[2].trim();
+    });
+    if (n.q3 === 'TYPE') n.q3 = '文章類型';
+    return n;
+  }
+
+  function askLLM(title, abstract) {
+    const key = title.slice(0, 200);
+    if (llmCache[key]) return Promise.resolve(llmCache[key]);
+    return new Promise(res => {
+      chrome.runtime.sendMessage({type: 'llm', system: [LLM_HEAD, llmCriteria(), LLM_FORMAT].join('\n'),
+        user: `Title: ${title}\n\nAbstract: ${abstract || '(no abstract)'}`}, r => {
+        if (!r || !r.ok) return res({error: r ? r.error : 'no reply'});
+        try {
+          const j = JSON.parse(r.text);
+          const norm = a => (/^(yes|是)/i.test(a) ? 'yes' : /^(no|否|不)/i.test(a) ? 'no' : 'unsure');
+          const qs = ['q1', 'q2', 'q3'].map(k => ({k, a: norm(String(j[k]?.a || '')), why: j[k]?.why || '', quote: String(j[k]?.quote || '').trim()}));
+          // Any "no" means exclude; all "yes" means include; otherwise maybe.
+          const d = qs.some(q => q.a === 'no') ? 'Exclude' : qs.every(q => q.a === 'yes') ? 'Include' : 'Maybe';
+          llmCache[key] = {d, qs};
+          res(llmCache[key]);
+        } catch (e) { res({error: 'could not read the model answer'}); }
+      });
+    });
+  }
+
+  const LLM_COLOURS = {q1: '#58a6ff', q2: '#d2a8ff', q3: '#7ee787'};
+
+  // Wrap the model's quoted words inside the card so the evidence is visible in the text.
+  function markEvidence(quote, colour, label) {
+    if (!quote || quote.length < 4) return;
+    const tryFind = q => {
+      const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+      const needle = q.toLowerCase();
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement.closest('.cvs-llm-mark, .cvs-criteria')) continue;
+        const i = node.data.toLowerCase().indexOf(needle);
+        if (i < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + q.length);
+        const mark = document.createElement('mark');
+        mark.className = 'cvs-llm-mark';
+        mark.title = 'Local LLM evidence: ' + label;
+        mark.style.cssText = `background:${colour}55;outline:2px solid ${colour};border-radius:3px`;
+        range.surroundContents(mark);
+        return true;
+      }
+      return false;
+    };
+    // Keyword highlights can split the text, so fall back to shorter pieces of the quote.
+    if (tryFind(quote)) return;
+    const words = quote.split(/\s+/);
+    for (let n = words.length - 1; n >= 3; n--) {
+      for (let s = 0; s + n <= words.length; s++) if (tryFind(words.slice(s, s + n).join(' '))) return;
+    }
+  }
+
+  function showLLM(title, abstract) {
+    const box = overlay.querySelector('#cvs-llm-part');
+    if (!box || !protocol || protocol.llm !== true || !llmAllowed()) return;
+    box.innerHTML = '<div class="cvs-small">Local LLM is reading…</div>';
+    const shown = title;
+    askLLM(title, abstract).then(r => {
+      if (current && parseStudy(current.box).title !== shown) return;  // card already moved on
+      if (r.error) {
+        box.innerHTML = `<div class="cvs-small">Local LLM unavailable: ${esc(r.error)}.<br>Is Ollama running?</div>`;
+        return;
+      }
+      const icon = a => (a === 'yes' ? '✅' : a === 'no' ? '❌' : '🟡');
+      const colour = {Include: '#3fb950', Exclude: '#e5534b', Maybe: '#d4a72c'}[r.d];
+      const name = llmNames();
+      r.qs.forEach(q => markEvidence(q.quote, LLM_COLOURS[q.k], name[q.k]));
+      box.innerHTML = `<div class="cvs-small">Local LLM (qwen2.5:14b) 推薦判斷</div>
+        <div style="font-size:22px;font-weight:700;color:${colour}">${r.d}</div>
+        ${r.qs.map(q => `<div class="cvs-small" style="text-align:left;margin-top:6px">${icon(q.a)} <b style="background:${LLM_COLOURS[q.k]}55;outline:2px solid ${LLM_COLOURS[q.k]};border-radius:3px;padding:0 4px">${esc(name[q.k])}</b>：${esc(q.why)}</div>`).join('')}
+        <div class="cvs-small" style="margin-top:6px">can be wrong · L 關掉</div>`;
+    });
+  }
+
+  // One box. Local LLM on top when it is on; the keyword count shrinks to one line under it.
   function showRecommendation(title, abstract) {
     const box = overlay.querySelector('#cvs-rec');
     box.style.display = 'block';
-    box.title = 'Click to turn on / off';
-    if (protocol.recommend === false) {
-      box.innerHTML = '<div class="cvs-small">Recommend: off</div>';
+    box.title = 'R = keyword count on/off · L = local LLM on/off';
+    const llmOn = protocol.llm === true && llmAllowed();
+    const kwOn = protocol.recommend !== false;
+    if (!llmOn && !kwOn) {
+      box.className = '';
+      box.innerHTML = '<div class="cvs-small">Recommend: off (R / L)</div>';
       return;
     }
+    box.className = llmOn ? 'cvs-with-llm' : '';
+    const top = llmOn ? '<div id="cvs-llm-part"></div>' : '';
+    if (!kwOn) { box.innerHTML = top; return; }
     const r = recommend(title, abstract);
     const colour = {Yes: '#3fb950', No: '#e5534b', Maybe: '#d4a72c'}[r.d];
-    box.style.display = 'block';
-    box.innerHTML = `<div class="cvs-small">Recommend decision</div>
-      <div style="font-size:26px;font-weight:700;color:${colour}">${r.d}</div>
-      <div class="cvs-small">${esc(r.why)}</div>
-      <div class="cvs-small">click or R to hide</div>
-      <div class="cvs-how">
+    const how = `<div class="cvs-how">
         Keyword count, not AI.<br>
         ✅ Yes = all parts found<br>
         🤔 Maybe = some found<br>
         ❌ No = exclude word, or nothing found<br><br>
         ${r.detail.map(esc).join('<br>')}
       </div>`;
+    box.innerHTML = llmOn
+      ? `${top}<div class="cvs-small cvs-kwline">關鍵字：<b style="color:${colour}">${r.d}</b> · ${esc(r.why)}</div>${how}`
+      : `<div class="cvs-small">Keyword count</div>
+      <div style="font-size:26px;font-weight:700;color:${colour}">${r.d}</div>
+      <div class="cvs-small">${esc(r.why)}</div>${how}`;
   }
 
   // ---------- protocol setup form ----------
@@ -372,8 +485,21 @@
           Add Intro / Methods / Results / Discussion headings</label>
         <label><input type="checkbox" id="cvs-recommend" ${p.recommend !== false ? 'checked' : ''}>
           Show a recommended decision (from keyword matches)</label>
+        ${llmAllowed() ? `<label><input type="checkbox" id="cvs-llm-on" ${p.llm === true ? 'checked' : ''}>
+          Ask the local LLM (Ollama, on this computer) for MSK / AI / type</label>`
+          : '<p class="cvs-small">Local LLM is locked off in this review (Codex reference standard).</p>'}
+        <label>4. What the local LLM checks (saved for this review only)</label>
+        <p class="cvs-meta">Write three questions, each starting with its own label, e.g. "Q1 MSK:", "Q2 AI:", "Q3 TYPE:". The word after Q1/Q2/Q3 becomes the label in the box, so another review can use other questions, e.g. "Q1 Children:". Put the include and exclude rules in each question. Or load a .md / .txt file of your criteria.</p>
+        <input type="file" id="cvs-llm-file" accept=".md,.txt">
+        <textarea id="cvs-llm-criteria" rows="10">${esc((p.llmCriteria || '').trim() || LLM_CRITERIA)}</textarea>
+        <p><button id="cvs-llm-reset" style="background:#888">Reset to the pilot protocol default</button></p>
         <p><button id="cvs-save" style="background:#3fb950">Save and start screening</button></p>`;
       review.querySelector('#cvs-save').onclick = save;
+      review.querySelector('#cvs-llm-reset').onclick = () => { review.querySelector('#cvs-llm-criteria').value = LLM_CRITERIA; };
+      review.querySelector('#cvs-llm-file').onchange = async e => {
+        const f = e.target.files[0];
+        if (f) review.querySelector('#cvs-llm-criteria').value = await f.text();
+      };
       review.scrollIntoView({behavior: 'smooth'});
     }
 
@@ -413,8 +539,12 @@
         keywords: card.querySelector('#cvs-keywords').value,
         excludeTerms: card.querySelector('#cvs-exclude-terms').value,
         headings: card.querySelector('#cvs-headings').checked,
-        recommend: card.querySelector('#cvs-recommend').checked
+        recommend: card.querySelector('#cvs-recommend').checked,
+        llm: llmAllowed() && !!card.querySelector('#cvs-llm-on')?.checked,
+        llmCriteria: card.querySelector('#cvs-llm-criteria').value.trim() === LLM_CRITERIA.trim()
+          ? '' : card.querySelector('#cvs-llm-criteria').value
       };
+      Object.keys(llmCache).forEach(k => delete llmCache[k]);  // new criteria, ask again
       chrome.storage.local.set({[storageKey()]: protocol}, render);
     }
     card.scrollTop = 0;
@@ -432,8 +562,12 @@
 
   function legend() {
     overlay.querySelector('#cvs-legend').innerHTML = highlightGroups()
-      .map(g => `<span style="background:${g.colour}">${esc(g.label)}</span>`).join('')
-      + ' <small>N note · P protocol · Ctrl+Z undo</small>';
+      .map(g => `<span style="background:transparent;color:#eee;outline:2px solid ${g.colour}">${esc(g.label)}</span>`).join('')
+      + (protocol.llm === true && llmAllowed()
+        ? ' <small>LLM：</small>' + Object.entries(llmNames())
+          .map(([k, n]) => `<span style="background:${LLM_COLOURS[k]}55;color:#eee;outline:2px solid ${LLM_COLOURS[k]}">${esc(n)}</span>`).join('')
+        : '')
+      + ' <small>← No · → Yes · ←+→ Maybe · N note · R keyword · L LLM · P protocol · Ctrl+Z undo</small>';
   }
 
   function toast(msg) {
@@ -492,6 +626,7 @@
     const {title, abstract, meta} = parseStudy(current.box);
     const parts = structureAbstract(abstract);
     showRecommendation(title, abstract);
+    showLLM(title, abstract);
     card.innerHTML = `
       ${criteriaBox()}
       <div class="cvs-meta">${studies.length} left on this page · ${esc(meta.join(' · '))}</div>
@@ -577,7 +712,6 @@
     document.body.appendChild(overlay);
     card = overlay.querySelector('#cvs-card');
     overlay.onclick = e => {
-      if (e.target.closest('#cvs-rec')) return toggleSetting('recommend', 'Recommendation');
       if (e.target.closest('#cvs-progress')) return toggleSetting('progress', 'Progress');
       const btn = e.target.closest('#cvs-bar button, #cvs-close, #cvs-protocol');
       if (!btn) return;
@@ -669,6 +803,13 @@
       return overlay.querySelector('#cvs-notebox').focus();
     }
     if (e.key === 'r' || e.key === 'R') return toggleSetting('recommend', 'Recommendation');
+    if (e.key === 'l' || e.key === 'L') {
+      if (!llmAllowed()) return toast('Local LLM is locked off in this review');
+      protocol.llm = protocol.llm !== true;
+      chrome.storage.local.set({[storageKey()]: protocol});
+      toast('Local LLM ' + (protocol.llm ? 'on' : 'off'));
+      return render();
+    }
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       // Left + right pressed together (within 200 ms) = Maybe.
       e.preventDefault();

@@ -69,3 +69,9 @@ mark.cvs-u { text-decoration-thickness: 2px !important; border-radius: 3px; padd
   font: 15px system-ui; resize: vertical; }
 #cvs-notebox:focus { background: #fff; color: #222; outline: 2px solid #5b7bd5; }
 #cvs-notebox::placeholder { color: #bbb; }
+
+/* One recommendation box; wider when the local LLM answer sits on top */
+#cvs-rec.cvs-with-llm { width: 320px; max-height: 60vh; overflow-y: auto; opacity: 1;
+  background: rgba(30,30,40,.92) !important; text-align: center; font-size: 13px; line-height: 1.45; }
+#cvs-rec .cvs-kwline { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.2); }
+mark.cvs-u { background: transparent !important; }
